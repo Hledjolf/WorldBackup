@@ -39,6 +39,7 @@ public final class BackupWindow {
     static final String WORLD_ROW = "WorldBackup/WorldRow.ui";
     static final String SNAPSHOT_ROW = "WorldBackup/SnapshotRow.ui";
     static final String NOTE_ROW = "WorldBackup/NoteRow.ui";
+    static final String SPACE_ROW = "WorldBackup/SpaceRow.ui";
     static final String CONFIRM_BAR = "WorldBackup/ConfirmBar.ui";
     static final String ACTIONS = "WorldBackup/Actions.ui";
     static final int MAX_ROWS = 200;
@@ -53,6 +54,10 @@ public final class BackupWindow {
     private String world;
     private String picked;
     private boolean confirming;
+    /** The list shows the space table (Budget) instead of the snapshots. */
+    private volatile boolean spaceView;
+    /** The store as last measured, for redraws that change nothing in it. Used on the worker thread only. */
+    private Retention.Usage usage;
     private int gen;
     private volatile boolean closed;
 
@@ -88,25 +93,33 @@ public final class BackupWindow {
                 if (!current) return ops;
                 world = str(data.get("World"));
                 picked = null;
+                spaceView = false;
                 confirming = false;
-                refreshLater(null);
+                redrawLater();
                 return ops;
             case "pick":
                 if (!current) return ops;
                 picked = str(data.get("Id"));
                 confirming = false;
-                refreshLater(null);
+                redrawLater();
                 return ops;
             case "now":
+                spaceView = false;
                 return run(ops, "Backing up...", List.of("now"));
             case "milestone": {
                 String label = str(data.get("@Label"));
                 if (label == null || label.isBlank()) return ops.text("#Output", "Type a name for the milestone first, then press Milestone.");
                 List<String> args = new ArrayList<>(List.of("milestone"));
                 args.addAll(TextCommands.split(label));
+                spaceView = false;
                 return run(ops, "Backing up...", args);
             }
+            case "snapshots":
+                spaceView = false;
+                redrawLater();
+                return ops;
             case "budget":
+                spaceView = true;
                 return run(ops, "Checking the space...", List.of("budget", world == null ? "" : world));
             case "verify":
                 return needsPick(ops) ? ops : run(ops, "Checking every block of " + picked + "...", List.of("verify", picked));
@@ -214,8 +227,19 @@ public final class BackupWindow {
 
     /** Rebuilds everything on the worker thread and pushes it; {@code output} goes in the output line. */
     private void refreshLater(String output) {
+        drawLater(output, true);
+    }
+
+    /** Another world or snapshot was picked: draws again from the last measurement, which can take seconds in a big store. */
+    private void redrawLater() {
+        drawLater(null, false);
+    }
+
+    private void drawLater(String output, boolean measure) {
         b.submit(() -> {
             try {
+                if (closed) return null;
+                if (measure) usage = null;
                 UiOps ops = draw();
                 if (output != null) ops.text("#Output", output);
                 push(ops);
@@ -239,29 +263,31 @@ public final class BackupWindow {
             ops.text("#WorldMeta", b.bootReport().failure == null ? "" : b.bootReport().failure);
             return ops;
         }
-        Retention.Usage u = Retention.Usage.measure(b.store());
+        if (usage == null) usage = Retention.Usage.measure(b.store());
+        Retention.Usage u = usage;
         Set<String> here = new HashSet<>();
         for (Backups.WorldRef w : b.worlds()) here.add(w.name);
         if (world == null) world = here.isEmpty() ? null : b.worlds().get(0).name;
 
+        Budget.Report budget = text.budget(u);
         drawNav(ops, u, here);
         boolean own = world != null && here.contains(world);
-        drawWorld(ops, u, own);
-        drawActions(ops, own);
+        drawWorld(ops, u, budget, own);
+        ops.visible("#SpaceHead", spaceView);
+        drawActions(ops, u, own);
         drawBannerAndPending(ops);
-        drawStatus(ops, u);
+        drawStatus(ops, u, budget);
         return ops;
     }
 
     private void drawNav(UiOps ops, Retention.Usage u, Set<String> here) throws IOException {
         Map<String, int[]> counts = new LinkedHashMap<>();
-        Map<String, Long> unique = new LinkedHashMap<>();
+        Map<String, Long> used = u.worldBytes();
         for (Manifest m : u.manifests) {
             counts.computeIfAbsent(m.world, k -> new int[1])[0]++;
-            unique.merge(m.world, u.uniqueBytes(m), Long::sum);
         }
         List<String> mine = new ArrayList<>(), others = new ArrayList<>(), gone = new ArrayList<>();
-        for (String w : Reports.storeWorlds(b.store())) {
+        for (String w : Reports.storeWorlds(b.store(), u.manifests)) {
             SourceFile s = b.store().source(w);
             if (here.contains(w)) mine.add(w);
             else if (s != null && s.gone()) gone.add(w);
@@ -272,13 +298,13 @@ public final class BackupWindow {
         }
         ops.clear("#Nav");
         int[] row = {0};
-        group(ops, row, b.game().singleplayer() ? "This world" : "Here", mine, counts, unique);
-        group(ops, row, "Other worlds on this computer", others, counts, unique);
-        group(ops, row, "Deleted worlds", gone, counts, unique);
+        group(ops, row, b.game().singleplayer() ? "This world" : "Here", mine, counts, used);
+        group(ops, row, "Other worlds on this computer", others, counts, used);
+        group(ops, row, "Deleted worlds", gone, counts, used);
         ops.text("#StoreLine", "Backup folder: " + b.store().root());
     }
 
-    private void group(UiOps ops, int[] row, String title, List<String> worlds, Map<String, int[]> counts, Map<String, Long> unique) {
+    private void group(UiOps ops, int[] row, String title, List<String> worlds, Map<String, int[]> counts, Map<String, Long> used) {
         if (worlds.isEmpty()) return;
         ops.append("#Nav", GROUP_ROW);
         ops.text("#Nav[" + row[0]++ + "] #Title", title);
@@ -287,12 +313,12 @@ public final class BackupWindow {
             String sel = "#Nav[" + row[0]++ + "]";
             ops.text(sel + " #Button", (w.equals(world) ? "> " : "") + w);
             int n = counts.containsKey(w) ? counts.get(w)[0] : 0;
-            ops.text(sel + " #Count", n + ", " + Budget.size(unique.getOrDefault(w, 0L)));
+            ops.text(sel + " #Count", Budget.size(used.getOrDefault(w, 0L)) + " (" + n + ")");
             ops.bind(sel + " #Button", "Activating", Map.of("Action", "world", "World", w, "Gen", String.valueOf(gen)));
         }
     }
 
-    private void drawWorld(UiOps ops, Retention.Usage u, boolean own) throws IOException {
+    private void drawWorld(UiOps ops, Retention.Usage u, Budget.Report budget, boolean own) throws IOException {
         ops.clear("#Snapshots");
         if (world == null) {
             ops.text("#WorldTitle", "No worlds yet");
@@ -314,7 +340,17 @@ public final class BackupWindow {
                 + day(s.lastSeen) + ", Hytale " + s.gameBuild + ", " + s.mods.size() + " mods.") + " List, Verify and Export only.";
         }
         ops.text("#WorldMeta", meta);
-        List<Manifest> ms = b.store().manifests(world);
+        // The space table takes the list's place. Never draw both in one update: the client applies bindings
+        // last, and disconnects when a row they name has been cleared meanwhile.
+        if (spaceView) {
+            drawSpace(ops, u, budget);
+            ops.text("#Selected", picked == null ? "" : "Picked: " + picked);
+            return;
+        }
+        List<Manifest> ms = new ArrayList<>(); // oldest first, as measured
+        for (Manifest m : u.manifests) {
+            if (m.world.equals(world)) ms.add(m);
+        }
         ops.text("#ListHeader", ms.size() + " snapshots, newest first");
         if (ms.isEmpty()) {
             ops.append("#Snapshots", NOTE_ROW);
@@ -333,6 +369,29 @@ public final class BackupWindow {
         }
         if (!pickedFound) picked = null;
         ops.text("#Selected", picked == null ? "Pick a snapshot for Restore, Pin, Verify and Export." : "Picked: " + picked);
+    }
+
+    /** The space table: every world in the store, the one whose backups use most first. Replaces the snapshot list. */
+    private void drawSpace(UiOps ops, Retention.Usage u, Budget.Report r) {
+        Map<String, Long> used = u.worldBytes();
+        List<Budget.Row> rows = new ArrayList<>(r.rows);
+        rows.sort((a, b) -> Long.compare(used.getOrDefault(b.name, 0L), used.getOrDefault(a.name, 0L)));
+        ops.text("#ListHeader", "Space: " + rows.size() + (rows.size() == 1 ? " world" : " worlds") + ", most space first");
+        for (int i = 0; i < rows.size() && i < MAX_ROWS; i++) {
+            Budget.Row w = rows.get(i);
+            ops.append("#Snapshots", SPACE_ROW);
+            String sel = "#Snapshots[" + i + "]";
+            ops.text(sel + " #World", shorten(w.name));
+            ops.text(sel + " #Size", Budget.size(w.sizeBytes));
+            ops.text(sel + " #Backups", Budget.size(used.getOrDefault(w.name, 0L)));
+            ops.text(sel + " #Asked", w.askedMinutes == 0 ? "off" : Budget.duration(w.askedMinutes));
+            ops.text(sel + " #Fits", w.askedMinutes == 0 ? "off" : Budget.duration(w.gotMinutes));
+        }
+    }
+
+    /** A long world name with its middle left out, so it stays in its column. */
+    static String shorten(String name) {
+        return name.length() <= 48 ? name : name.substring(0, 30) + "..." + name.substring(name.length() - 15);
     }
 
     String rowText(Manifest m, Retention.Usage u) {
@@ -364,17 +423,17 @@ public final class BackupWindow {
         return parts.isEmpty() ? "" : "(" + String.join(", ", parts) + ")";
     }
 
-    private void drawActions(UiOps ops, boolean own) throws IOException {
+    private void drawActions(UiOps ops, Retention.Usage u, boolean own) throws IOException {
         ops.clear("#Actions");
         if (world == null) return;
         ops.append("#Actions", ACTIONS);
         String a = "#Actions[0] ";
         String id = picked == null ? "<id>" : picked;
         ops.text(a + "#NowCmd", "/worldbackup now");
-        ops.text(a + "#BudgetCmd", "/worldbackup budget");
+        ops.text(a + "#BudgetCmd", spaceView ? "/worldbackup list" : "/worldbackup budget");
         ops.text(a + "#MilestoneCmd", "/worldbackup milestone <name>");
         ops.text(a + "#RestoreCmd", "/worldbackup restore " + id);
-        boolean pinned = picked != null && isPinned(picked);
+        boolean pinned = u.manifests.stream().anyMatch(m -> m.id.equals(picked) && m.pinned);
         ops.text(a + "#PinButton", pinned ? "Unpin" : "Pin");
         ops.text(a + "#PinCmd", "/worldbackup " + (pinned ? "unpin " : "pin ") + id);
         ops.text(a + "#VerifyCmd", "/worldbackup verify " + id);
@@ -383,7 +442,8 @@ public final class BackupWindow {
             ops.visible(a + only, own);
         }
         ops.bind(a + "#NowButton", "Activating", Map.of("Action", "now"));
-        ops.bind(a + "#BudgetButton", "Activating", Map.of("Action", "budget"));
+        ops.text(a + "#BudgetButton", spaceView ? "Snapshots" : "Budget");
+        ops.bind(a + "#BudgetButton", "Activating", Map.of("Action", spaceView ? "snapshots" : "budget"));
         ops.bind(a + "#MilestoneButton", "Activating", Map.of("Action", "milestone", "@Label", a + "#Label.Value"));
         ops.bind(a + "#RestoreButton", "Activating", Map.of("Action", "restore"));
         ops.bind(a + "#PinButton", "Activating", Map.of("Action", "pin"));
@@ -403,7 +463,7 @@ public final class BackupWindow {
             : "Restore pending: " + p.snapshotId + ". Restart to apply.");
     }
 
-    private void drawStatus(UiOps ops, Retention.Usage u) throws IOException {
+    private void drawStatus(UiOps ops, Retention.Usage u, Budget.Report r) throws IOException {
         List<String> parts = new ArrayList<>();
         Instant last = null;
         for (Manifest m : u.manifests) {
@@ -422,7 +482,6 @@ public final class BackupWindow {
             // the folder isn't there yet
         }
         parts.add("Backups use " + Budget.size(u.total) + " of " + Budget.size(cap) + free + ".");
-        Budget.Report r = text.budget();
         String worst = null;
         for (Budget.Problem p : r.problems) {
             if (p.level != Budget.Level.INFO) {

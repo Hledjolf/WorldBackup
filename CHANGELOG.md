@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1 (2026-12-12), Hytale 0.8.1
+
+For Hytale 0.8.1 (Update 8). It needs 0.8.1; on 0.7.x, stay on 1.0.0.
+
+- **Worlds created on 0.8.1 are backed up while they're open.** Hytale now keeps a new world's chunks in a database, which it holds open. World Backup has the database write a consistent copy of itself and backs that up, so a backup never catches it half-written. If the copy can't be made, the backup fails and says why. Older worlds keep their region files and are backed up as before.
+- **The window no longer sends an update to another mod's window** opened while a backup was running, which could disconnect the player.
+- **The window and startup are much faster with a large backup folder.** With 84,000 stored files the window opens in 1 second instead of 12, picking a world or snapshot is almost immediate, and the work before a world loads takes 3 seconds instead of 17.
+- **Budget shows a table in the window:** each world's size, the space its backups use, the history your settings ask for and the history that fits. The button then reads "Snapshots" and brings the list back.
+- **Long messages no longer cover the window.** With many worlds in the backup folder, the space warning named every one. It's now a summary, and the messages are in a pane that scrolls.
+- **The space shown for each world is right.** It left out the data that two or more backups of the same world share, so it could show half the real figure. The list now shows the size first, then the number of backups: "2.6 GB (36)". The total, and the space limit, were always right.
+- Uses 0.8.1's task scheduler.
+
 ## 1.0.0 (2026-10-27), Hytale 0.7.4
 
 First release.

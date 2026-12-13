@@ -3,14 +3,20 @@ $C = "../Common.ui";
 
 Group {
   LayoutMode: Left;
-  Anchor: (Height: 48);
+  Anchor: (Height: 66);
   Padding: (Horizontal: 10, Vertical: 2);
   Background: #8a6420(0.55);
 
-  Label #Text {
-    Text: "";
+  Group {
     FlexWeight: 1;
-    Style: (FontSize: 13, TextColor: #ffe2a8, VerticalAlignment: Center, Wrap: true);
+    LayoutMode: TopScrolling;
+    ScrollbarStyle: $C.@DefaultScrollbarStyle;
+
+    Label #Text {
+      Text: "";
+      Anchor: ();
+      Style: (FontSize: 13, TextColor: #ffe2a8, Wrap: true);
+    }
   }
 
   $C.@TextButton #ConfirmButton {

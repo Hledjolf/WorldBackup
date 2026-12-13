@@ -21,7 +21,8 @@ public final class Selection {
     }
 
     public boolean selects(String path) {
-        if (path.startsWith(RestoreJob.RESTORE_DIR + "/") || path.startsWith(RestoreJob.OLD_DIR + "/")) return false;
+        if (path.startsWith(RestoreJob.RESTORE_DIR + "/") || path.startsWith(RestoreJob.OLD_DIR + "/")
+            || path.startsWith(LiveFiles.DIR + "/")) return false;
         return matchesAny(include, path) && !matchesAny(exclude, path);
     }
 

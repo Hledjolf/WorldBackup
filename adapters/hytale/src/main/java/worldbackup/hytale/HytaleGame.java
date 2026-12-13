@@ -2,6 +2,7 @@ package worldbackup.hytale;
 
 import com.hypixel.hytale.common.plugin.PluginManifest;
 import com.hypixel.hytale.common.util.java.ManifestUtil;
+import com.hypixel.hytale.lib.rocksdb.RocksDbNative;
 import com.hypixel.hytale.logger.HytaleLogger;
 import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.Message;
@@ -16,9 +17,12 @@ import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.component.ChunkSavingSystems;
+import com.hypixel.hytale.server.core.universe.world.storage.provider.RocksDbChunkStorageProvider.RocksDbResource;
 import com.hypixel.hytale.server.core.universe.system.WorldConfigSaveSystem;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -34,8 +38,9 @@ import worldbackup.app.Game;
 import worldbackup.app.TextCommands;
 import worldbackup.core.BootCheck;
 import worldbackup.core.FileListing;
+import worldbackup.core.LiveFiles;
 
-/** {@link Game} on Hytale's server API (0.7.4; calls established by the probe, design/Hytale.md). */
+/** {@link Game} on Hytale's server API (0.8.1; calls established by the probe, design/Hytale.md). */
 public final class HytaleGame implements Game {
     private final JavaPlugin plugin;
     private final HytaleLogger logger;
@@ -156,6 +161,60 @@ public final class HytaleGame implements Game {
             ChunkSavingSystems.saveChunksInWorld(w.getChunkStore().getStore(), w)), w).thenCompose(x -> x);
         if (w.isInThread()) throw new IllegalStateException("saveWorld called on the world's own thread");
         f.get(60, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Since 0.8.1 a new world keeps its chunks in a RocksDB database ({@code <world>/db}), open as long as the
+     * world is loaded. RocksDB makes the consistent copy itself (a checkpoint): the finished files as hard links,
+     * the rest written out. It runs on the database's own thread, which the game drains before it closes the
+     * database. Worlds with region files ({@code <world>/chunks}) hold nothing open.
+     */
+    @Override
+    public LiveFiles liveFiles(String gameWorld) throws Exception {
+        Universe u = Universe.get();
+        World w = u == null ? null : u.getWorld(gameWorld);
+        if (w == null || !w.isAlive()) return LiveFiles.NONE;
+        Object data = w.getChunkStore().getStorageData();
+        // by name: the class is marked for removal, and a hard link to it would one day break every snapshot
+        if (data != null && data.getClass().getSimpleName().equals("MigrationData")) {
+            throw new IOException("Hytale is moving this world to another chunk storage; it can be backed up after the next start");
+        }
+        if (!(data instanceof RocksDbResource db)) return LiveFiles.NONE;
+        Path scratch = root.resolve(LiveFiles.DIR).resolve(gameWorld);
+        LiveFiles.cleanUp(root); // one snapshot at a time: anything here is left over
+        Files.createDirectories(scratch);
+        Path copy = scratch.resolve("db");
+        LiveFiles live = LiveFiles.of(worldFolder(gameWorld) + "/db", copy, root.resolve(LiveFiles.DIR));
+        try {
+            db.runIo(() -> checkpoint(db, copy)).get(5, TimeUnit.MINUTES);
+            return live;
+        } catch (Exception e) {
+            live.close();
+            Throwable why = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null ? e.getCause() : e;
+            throw new IOException("the world's chunk database couldn't be copied: " + (why.getMessage() == null ? why : why.getMessage()), e);
+        }
+    }
+
+    /** Writes what's in memory to the database's files, then makes {@code target}, which must not exist. */
+    private static void checkpoint(RocksDbResource db, Path target) {
+        if (db.db == null) throw new IllegalStateException("the database is closed");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment err = arena.allocate(RocksDbNative.C_POINTER);
+            err.set(RocksDbNative.C_POINTER, 0, MemorySegment.NULL);
+            MemorySegment cp = RocksDbNative.checkpointObjectCreate(db.db, err);
+            check(err);
+            try {
+                RocksDbNative.checkpointCreate(cp, arena.allocateFrom(target.toAbsolutePath().toString()), 0L, err);
+                check(err);
+            } finally {
+                RocksDbNative.checkpointObjectDestroy(cp);
+            }
+        }
+    }
+
+    private static void check(MemorySegment err) {
+        String message = RocksDbNative.consumeError(err);
+        if (message != null) throw new IllegalStateException(message);
     }
 
     @Override

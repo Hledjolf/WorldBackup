@@ -220,8 +220,13 @@ public final class TextCommands {
     }
 
     public Budget.Report budget() throws IOException {
+        return budget(Retention.Usage.measure(b.store()));
+    }
+
+    /** The budget check, from a measurement already made. */
+    public Budget.Report budget(Retention.Usage u) throws IOException {
         long[] builtIn = b.game().builtInBackups();
-        Budget.Report r = Budget.check(Reports.budgetInput(b.store(), b.settings().server(), builtIn == null ? -1 : builtIn[0]));
+        Budget.Report r = Budget.check(Reports.budgetInput(b.store(), b.settings().server(), builtIn == null ? -1 : builtIn[0], u));
         b.announceBudget(r);
         return r;
     }

@@ -267,6 +267,23 @@ public final class Retention {
             return t;
         }
 
+        /**
+         * Per world, the bytes deleting all its snapshots would free: blocks no other world uses, plus its
+         * manifests. More than the sum of {@link #uniqueBytes}, which leaves out what two of its snapshots share.
+         */
+        public Map<String, Long> worldBytes() {
+            Map<String, Long> out = new HashMap<>();
+            Map<String, String> owner = new HashMap<>(); // block -> its only world, or "" when several use it
+            for (Manifest m : manifests) {
+                out.merge(m.world, manifestBytes.getOrDefault(m, 0L), Long::sum);
+                for (String b : distinctBlocks(m)) owner.merge(b, m.world, (x, y) -> x.equals(y) ? x : "");
+            }
+            for (Map.Entry<String, String> e : owner.entrySet()) {
+                if (!e.getValue().isEmpty()) out.merge(e.getValue(), blockSizes.getOrDefault(e.getKey(), 0L), Long::sum);
+            }
+            return out;
+        }
+
         void drop(Manifest m) {
             if (!manifestBytes.containsKey(m)) return;
             total -= manifestBytes.remove(m);

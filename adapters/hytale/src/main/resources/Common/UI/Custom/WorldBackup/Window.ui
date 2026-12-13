@@ -58,10 +58,13 @@ $C.@Container {
         Anchor: (Height: 40, Bottom: 4);
         Padding: (Horizontal: 10, Vertical: 2);
         Background: #1f4d7a(0.6);
+        LayoutMode: TopScrolling;
+        ScrollbarStyle: $C.@DefaultScrollbarStyle;
 
         Label #BannerText {
           Text: "";
-          Style: (FontSize: 14, TextColor: #d6e8ff, VerticalAlignment: Center, Wrap: true);
+          Anchor: ();
+          Style: (FontSize: 14, TextColor: #d6e8ff, Wrap: true);
         }
       }
 
@@ -72,10 +75,16 @@ $C.@Container {
         Padding: (Horizontal: 10, Vertical: 2);
         Background: #8a6420(0.55);
 
-        Label #PendingText {
-          Text: "";
+        Group {
           FlexWeight: 1;
-          Style: (FontSize: 14, TextColor: #ffe2a8, VerticalAlignment: Center, Wrap: true);
+          LayoutMode: TopScrolling;
+          ScrollbarStyle: $C.@DefaultScrollbarStyle;
+
+          Label #PendingText {
+            Text: "";
+            Anchor: ();
+            Style: (FontSize: 14, TextColor: #ffe2a8, Wrap: true);
+          }
         }
 
         $C.@SmallSecondaryTextButton #PendingCancel {
@@ -88,6 +97,43 @@ $C.@Container {
         Text: "";
         Anchor: (Height: 20);
         Style: (FontSize: 13, RenderUppercase: true, TextColor: #7a9cc6, VerticalAlignment: Center);
+      }
+
+      Group #SpaceHead {
+        Visible: false;
+        LayoutMode: Left;
+        Anchor: (Height: 22);
+        Padding: (Right: 8);
+
+        Label {
+          Text: "World";
+          FlexWeight: 1;
+          Style: (FontSize: 13, RenderBold: true, TextColor: #8b949e, VerticalAlignment: Center);
+        }
+
+        Label {
+          Text: "World size";
+          Anchor: (Width: 90);
+          Style: (FontSize: 13, RenderBold: true, TextColor: #8b949e, VerticalAlignment: Center);
+        }
+
+        Label {
+          Text: "Backups use";
+          Anchor: (Width: 100);
+          Style: (FontSize: 13, RenderBold: true, TextColor: #8b949e, VerticalAlignment: Center);
+        }
+
+        Label {
+          Text: "History set";
+          Anchor: (Width: 110);
+          Style: (FontSize: 13, RenderBold: true, TextColor: #8b949e, VerticalAlignment: Center);
+        }
+
+        Label {
+          Text: "History fits";
+          Anchor: (Width: 110);
+          Style: (FontSize: 13, RenderBold: true, TextColor: #8b949e, VerticalAlignment: Center);
+        }
       }
 
       Group #Snapshots {
@@ -105,7 +151,7 @@ $C.@Container {
 
       Group #ConfirmBox {
         Visible: false;
-        Anchor: (Height: 50, Top: 4);
+        Anchor: (Height: 68, Top: 4);
         LayoutMode: Top;
       }
 
@@ -114,16 +160,24 @@ $C.@Container {
         LayoutMode: Top;
       }
 
-      Label #Output {
-        Text: "";
-        Anchor: (Height: 44, Top: 2);
-        Style: (FontSize: 13, TextColor: #e8a93b, VerticalAlignment: Center, Wrap: true);
-      }
+      // What the last action said, then the status. Both can be long: the labels grow, and the pane scrolls.
+      Group #Messages {
+        Anchor: (Height: 82, Top: 2);
+        LayoutMode: TopScrolling;
+        ScrollbarStyle: $C.@DefaultScrollbarStyle;
+        Padding: (Right: 8);
 
-      Label #Status {
-        Text: "";
-        Anchor: (Height: 36);
-        Style: (FontSize: 13, TextColor: #8b949e, VerticalAlignment: Center, Wrap: true);
+        Label #Output {
+          Text: "";
+          Anchor: (Bottom: 4);
+          Style: (FontSize: 13, TextColor: #e8a93b, Wrap: true);
+        }
+
+        Label #Status {
+          Text: "";
+          Anchor: ();
+          Style: (FontSize: 13, TextColor: #8b949e, Wrap: true);
+        }
       }
     }
   }

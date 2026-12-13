@@ -4,6 +4,7 @@ import com.hypixel.hytale.codec.builder.BuilderCodec;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.logger.HytaleLogger;
+import com.hypixel.hytale.protocol.packets.interface_.CustomPage;
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime;
 import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage;
@@ -88,12 +89,31 @@ public final class BackupPage extends InteractiveCustomUIPage<BackupPage.NoEvent
         super.onDismiss(ref, store);
     }
 
+    /** Sends an update on the player's world thread, from any thread. */
     private void send(UiOps ops) {
-        // A late update must never land on another page the player opened since.
         if (closed || ops == null || ops.ops().isEmpty()) return;
+        Ref<EntityStore> ref = playerRef.getReference();
+        if (ref == null || !ref.isValid()) return;
+        World world = ref.getStore().getExternalData().getWorld();
+        if (world.isInThread()) sendNow(ops);
+        else world.execute(() -> sendNow(ops));
+    }
+
+    /**
+     * On the world's thread: checks that this page is still the open one and sends, in one step. A client
+     * applies an update to whatever page is open, and disconnects on an element that page doesn't have;
+     * {@code sendUpdate} queues the update without checking again.
+     */
+    private void sendNow(UiOps ops) {
+        Ref<EntityStore> ref = playerRef.getReference();
+        if (closed || ref == null || !ref.isValid()) return;
+        if (!ref.getStore().getExternalData().getWorld().isInThread()) return; // moved to another world meanwhile
+        Player player = ref.getStore().getComponent(ref, Player.getComponentType());
+        if (player == null || player.getPageManager().getCustomPage() != this) return;
         UICommandBuilder cmd = new UICommandBuilder();
         UIEventBuilder ev = new UIEventBuilder();
         UiTranslate.into(ops, cmd, ev);
-        sendUpdate(cmd, ev, false);
+        player.getPageManager().updateLegacyCustomPage(
+            new CustomPage(getClass().getName(), false, false, getLifetime(), cmd.getCommands(), ev.getEvents()));
     }
 }

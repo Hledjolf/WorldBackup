@@ -4,7 +4,7 @@ Backups of your Hytale worlds that happen before the game can break them: before
 
 ## Install
 
-1. Put `WorldBackup-1.0.0.jar` in your server's `mods` folder (singleplayer: `%APPDATA%\Hytale\UserData\Mods\`, then enable it in the world's mod list).
+1. Put `WorldBackup-1.0.1.jar` in your server's `mods` folder (singleplayer: `%APPDATA%\Hytale\UserData\Mods\`, then enable it in the world's mod list).
 2. Open the world. The first time World Backup sees a world, it backs it up.
 3. Type `/worldbackup` for the window.
 
@@ -33,16 +33,24 @@ Operators and the singleplayer world's owner have both permissions. A server res
 The jar also runs outside the game, for when the server is stopped:
 
 ```
-java -jar WorldBackup-1.0.0.jar help
-java -jar WorldBackup-1.0.0.jar list "My World"
-java -jar WorldBackup-1.0.0.jar restore <id> <server folder>
+java -jar WorldBackup-1.0.1.jar help
+java -jar WorldBackup-1.0.1.jar list "My World"
+java -jar WorldBackup-1.0.1.jar restore <id> <server folder>
 ```
 
 Commands: `worlds`, `list`, `budget`, `verify`, `export`, `restore` (into a stopped server). `--store <dir>` for another backup folder.
 
 ## Compatibility
 
-Hytale server 0.7.4, dedicated servers and singleplayer. No dependencies. Never changes Hytale's own singleplayer backups.
+Hytale server 0.8.1, dedicated servers and singleplayer (on 0.7.x, use World Backup 1.0.0). No dependencies. Never changes Hytale's own singleplayer backups.
+
+## Game APIs used
+
+Hytale, from `HytaleServer.jar`:
+
+- Plugin, command, event and permission APIs; `HytaleServer.getTaskScheduler()`; custom pages (`InteractiveCustomUIPage`, `PageManager.updateLegacyCustomPage`).
+- Saving: `WorldConfigSaveSystem`, `ChunkSavingSystems`.
+- **Unstable:** the chunk database, `RocksDbChunkStorageProvider.RocksDbResource` and the game's own RocksDB binding, `com.hypixel.hytale.lib.rocksdb.RocksDbNative` (checkpoints). If these change, backups of an open 0.8.1 world stop working; the ones at start and shutdown don't use them.
 
 ## License
 
@@ -50,4 +58,4 @@ MIT, copyright (c) 2026 Hledjolf. See `LICENSE`.
 
 ## Building
 
-JDK 25 and the Hytale launcher install (its server jar is the API, compile-only). `./gradlew build` makes `build/mods/WorldBackup-<version>-dev.jar`; `./gradlew release` makes the release jar and zip in `release/<version>/`. Another server jar: `-PhytaleServerJar=<path>`.
+JDK 25 and the Hytale launcher install (its server jar is the API, compile-only). `./gradlew build` makes `build/mods/WorldBackup-<version>+dev.jar`; `./gradlew release` makes the release jar and zip in `release/<version>/`. Another server jar: `-PhytaleServerJar=<path>`.

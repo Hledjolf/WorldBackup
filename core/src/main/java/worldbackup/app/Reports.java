@@ -29,9 +29,14 @@ public final class Reports {
 
     /** Every world with snapshots or a source file, by name. */
     public static List<String> storeWorlds(Store store) throws IOException {
+        return storeWorlds(store, store.allManifests());
+    }
+
+    /** {@link #storeWorlds(Store)}, from manifests already read. */
+    public static List<String> storeWorlds(Store store, List<Manifest> manifests) throws IOException {
         Map<String, Boolean> names = new LinkedHashMap<>();
         for (SourceFile s : store.sources()) names.put(s.world, true);
-        for (Manifest m : store.allManifests()) names.put(m.world, true);
+        for (Manifest m : manifests) names.put(m.world, true);
         List<String> out = new ArrayList<>(names.keySet());
         out.sort(String::compareToIgnoreCase);
         return out;
@@ -76,12 +81,11 @@ public final class Reports {
     /** {@code /worldbackup worlds}: here, elsewhere on this computer, deleted. */
     public static List<String> worlds(Store store, Set<String> here) throws IOException {
         Retention.Usage u = Retention.Usage.measure(store);
-        Map<String, Long> unique = new LinkedHashMap<>();
-        for (Manifest m : u.manifests) unique.merge(m.world, u.uniqueBytes(m), Long::sum);
+        Map<String, Long> used = u.worldBytes();
         List<String> mine = new ArrayList<>(), others = new ArrayList<>(), gone = new ArrayList<>();
-        for (String w : storeWorlds(store)) {
+        for (String w : storeWorlds(store, u.manifests)) {
             SourceFile s = store.source(w);
-            String space = Budget.size(unique.getOrDefault(w, 0L));
+            String space = Budget.size(used.getOrDefault(w, 0L));
             if (here.contains(w)) {
                 mine.add("  " + w + "  " + space);
             } else if (s != null && s.gone()) {
@@ -111,6 +115,11 @@ public final class Reports {
      * with each world's own counts from its source file where there is one.
      */
     public static Budget.Input budgetInput(Store store, Settings.World server, long builtInBytes) throws IOException {
+        return budgetInput(store, server, builtInBytes, Retention.Usage.measure(store));
+    }
+
+    /** {@link #budgetInput(Store, Settings.World, long)}, from a measurement already made. */
+    public static Budget.Input budgetInput(Store store, Settings.World server, long builtInBytes, Retention.Usage u) throws IOException {
         Budget.Input in = new Budget.Input();
         StoreSettings ss = store.settings();
         in.capBytes = ss.maxTotalBytes();
@@ -119,7 +128,6 @@ public final class Reports {
         in.scheduleMinutes = server.scheduleMinutes();
         in.maxCopyMBps = server.integer("MaxCopyMBps");
         in.builtinBackupBytes = builtInBytes;
-        Retention.Usage u = Retention.Usage.measure(store);
         in.storeBytes = u.total;
         try {
             Files.createDirectories(store.root());
@@ -170,6 +178,11 @@ public final class Reports {
     public static List<String> budget(Budget.Report r, String onlyWorld) {
         List<String> out = new ArrayList<>();
         out.add(r.info);
+        for (Budget.Row w : r.rows) {
+            if (!w.name.equals(onlyWorld)) continue;
+            out.add("'" + w.name + "': " + Budget.size(w.sizeBytes) + ", " + (w.askedMinutes == 0 ? "scheduled snapshots off"
+                : "about " + Budget.duration(w.askedMinutes) + " of history asked for, about " + Budget.duration(w.gotMinutes) + " fits") + ".");
+        }
         for (Budget.Problem p : r.problems) {
             if (onlyWorld == null || p.message.contains("'" + onlyWorld + "'") || !p.message.contains("'")) out.add(p.toString());
         }

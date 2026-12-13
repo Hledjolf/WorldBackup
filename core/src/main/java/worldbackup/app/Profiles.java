@@ -43,11 +43,21 @@ public final class Profiles {
         for (String other : worldFolders) {
             if (!other.equalsIgnoreCase(worldFolder)) s.exclude.add(other + "/**");
         }
+        // the chunk database (0.8.1 on): its lock, which only a running game holds, and its text logs
+        s.exclude.add(worldFolder + "/db/LOCK");
+        s.exclude.add(worldFolder + "/db/LOG");
+        s.exclude.add(worldFolder + "/db/LOG.old.*");
         if (!includePlayers) s.exclude.add("universe/players/**");
         s.volatiles.add("config.json");
         s.volatiles.add(worldFolder + "/config.json");
         s.volatiles.add(worldFolder + "/resources/*.json");
         s.volatiles.add("universe/resources/*.json");
+        // written again by every consistent copy of the database; its data is in the .sst and .blob files
+        s.volatiles.add(worldFolder + "/db/CURRENT");
+        s.volatiles.add(worldFolder + "/db/IDENTITY");
+        s.volatiles.add(worldFolder + "/db/MANIFEST-*");
+        s.volatiles.add(worldFolder + "/db/OPTIONS-*");
+        s.volatiles.add(worldFolder + "/db/*.log");
         return s;
     }
 

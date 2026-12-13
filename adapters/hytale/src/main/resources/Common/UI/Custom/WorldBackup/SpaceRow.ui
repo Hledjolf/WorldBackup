@@ -1,0 +1,35 @@
+// A world in the space table (Budget). The columns match #SpaceHead in Window.ui.
+Group {
+  LayoutMode: Left;
+  Anchor: (Height: 24);
+
+  Label #World {
+    Text: "";
+    FlexWeight: 1;
+    Style: (FontSize: 13, TextColor: #c9d1d9, VerticalAlignment: Center);
+  }
+
+  Label #Size {
+    Text: "";
+    Anchor: (Width: 90);
+    Style: (FontSize: 13, TextColor: #c9d1d9, VerticalAlignment: Center);
+  }
+
+  Label #Backups {
+    Text: "";
+    Anchor: (Width: 100);
+    Style: (FontSize: 13, TextColor: #c9d1d9, VerticalAlignment: Center);
+  }
+
+  Label #Asked {
+    Text: "";
+    Anchor: (Width: 110);
+    Style: (FontSize: 13, TextColor: #c9d1d9, VerticalAlignment: Center);
+  }
+
+  Label #Fits {
+    Text: "";
+    Anchor: (Width: 110);
+    Style: (FontSize: 13, TextColor: #c9d1d9, VerticalAlignment: Center);
+  }
+}

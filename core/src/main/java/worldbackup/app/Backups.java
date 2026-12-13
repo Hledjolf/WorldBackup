@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import worldbackup.core.BootCheck;
 import worldbackup.core.Budget;
+import worldbackup.core.LiveFiles;
 import worldbackup.core.Manifest;
 import worldbackup.core.RestoreJob;
 import worldbackup.core.Retention;
@@ -93,6 +94,8 @@ public final class Backups {
     private final BootReport boot = new BootReport();
     private final Map<String, Instant> lastSnapshot = new HashMap<>();
     private Instant startedAt;
+    /** Guards the two below: joins, leaves and the worker thread all use them. */
+    private final Object playersLock = new Object();
     private int playersOnline;
     private boolean lastPlayerLeft;
     private volatile boolean shuttingDown;
@@ -241,6 +244,7 @@ public final class Backups {
      */
     public BootReport startup() {
         startedAt = clock.instant();
+        LiveFiles.cleanUp(game.root());
         try {
             settings.load();
             if (settings.problem() != null) game.warn(settings.problem());
@@ -407,16 +411,26 @@ public final class Backups {
         });
     }
 
-    /** The adapter reports the number of players online whenever someone joins or leaves. */
+    /** The adapter reports the number of players online whenever someone joins or leaves, from any thread. */
     public void playersChanged(int online) {
-        if (playersOnline > 0 && online == 0) lastPlayerLeft = true;
-        playersOnline = online;
+        synchronized (playersLock) {
+            if (playersOnline > 0 && online == 0) lastPlayerLeft = true;
+            playersOnline = online;
+        }
+    }
+
+    /** Whether the last player has left since this was last asked. */
+    private boolean takeLastPlayerLeft() {
+        synchronized (playersLock) {
+            boolean left = lastPlayerLeft;
+            lastPlayerLeft = false;
+            return left;
+        }
     }
 
     void scheduledNow() throws Exception {
         if (shuttingDown || readOnly) return;
-        boolean leaving = lastPlayerLeft;
-        lastPlayerLeft = false;
+        boolean leaving = takeLastPlayerLeft();
         Instant now = clock.instant();
         for (WorldRef w : worlds()) {
             Settings.World s = settings.world(w.name);
@@ -430,11 +444,13 @@ public final class Backups {
                 continue;
             }
             game.saveWorld(w.gameWorld);
-            if (s.bool("SkipUnchanged") && !SnapshotWriter.changedSince(game.root(), selection(w), writer.latest(w.name))) {
-                lastSnapshot.put(w.name, now); // nothing to keep; look again after another interval
-                continue;
+            try (LiveFiles live = liveFiles(w)) {
+                if (s.bool("SkipUnchanged") && !SnapshotWriter.changedSince(game.root(), selection(w), writer.latest(w.name), live)) {
+                    lastSnapshot.put(w.name, now); // nothing to keep; look again after another interval
+                    continue;
+                }
+                take(w, Trigger.SCHEDULED, null, false, "schedule", s.integer("MaxCopyMBps"), live);
             }
-            take(w, Trigger.SCHEDULED, null, false, "schedule", s.integer("MaxCopyMBps"));
         }
     }
 
@@ -458,8 +474,12 @@ public final class Backups {
             }
             try (StoreLock lock = lock()) {
                 for (WorldRef w : worlds()) {
-                    Manifest m = writer.write(lock, request(w, Trigger.SHUTDOWN, null, false, "shutdown")).manifest;
-                    store.log(m.id + " taken at shutdown");
+                    SnapshotWriter.Request r = request(w, Trigger.SHUTDOWN, null, false, "shutdown");
+                    try (LiveFiles live = game.liveFiles(w.gameWorld)) { // a world still loaded here is still open
+                        r.live = live;
+                        Manifest m = writer.write(lock, r).manifest;
+                        store.log(m.id + " taken at shutdown");
+                    }
                 }
                 bootCheck.record(game.build(), game.mods());
                 for (WorldRef w : worlds()) writeSource(lock, w, false);
@@ -553,12 +573,25 @@ public final class Backups {
     public Manifest snapshotNow(WorldRef w, Trigger trigger, String label, boolean pinned, String by) throws Exception {
         if (readOnly) throw new IOException("This backup folder is read only: it was written by a newer WorldBackup");
         game.saveWorld(w.gameWorld);
-        return take(w, trigger, label, pinned, by, settings.world(w.name).integer("MaxCopyMBps"));
+        try (LiveFiles live = liveFiles(w)) {
+            return take(w, trigger, label, pinned, by, settings.world(w.name).integer("MaxCopyMBps"), live);
+        }
     }
 
-    private Manifest take(WorldRef w, Trigger t, String label, boolean pinned, String by, int maxMBps) throws Exception {
+    /** The game's copies of what it holds open; a failure is reported like a failed snapshot, which it is. */
+    private LiveFiles liveFiles(WorldRef w) throws Exception {
+        try {
+            return game.liveFiles(w.gameWorld);
+        } catch (Exception e) {
+            fail("Snapshot of '" + w.name + "' failed: " + e.getMessage());
+            throw e;
+        }
+    }
+
+    private Manifest take(WorldRef w, Trigger t, String label, boolean pinned, String by, int maxMBps, LiveFiles live) throws Exception {
         try (StoreLock lock = lock()) {
             SnapshotWriter.Request r = request(w, t, label, pinned, by);
+            r.live = live;
             r.maxBytesPerSecond = maxMBps <= 0 ? 0 : maxMBps * 1024L * 1024L;
             Manifest m;
             try {

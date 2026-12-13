@@ -3,6 +3,7 @@ package worldbackup.app;
 import java.nio.file.Path;
 import java.util.List;
 import worldbackup.core.BootCheck;
+import worldbackup.core.LiveFiles;
 
 /**
  * What {@link Backups} needs from the game: the adapter implements it with the game's API, tests with a fake.
@@ -55,6 +56,16 @@ public interface Game {
      * world that isn't loaded (in setup(), or after it's been removed).
      */
     void saveWorld(String gameWorld) throws Exception;
+
+    /**
+     * Consistent copies of the folders the game holds open for a loaded world, as it is now: call it after
+     * {@link #saveWorld}, and close it when the snapshot is written. {@link LiveFiles#NONE} when the game holds
+     * none open, or the world isn't loaded. Throws when a folder is open and can't be copied: no snapshot is
+     * better than a torn one.
+     */
+    default LiveFiles liveFiles(String gameWorld) throws Exception {
+        return LiveFiles.NONE;
+    }
 
     int playersOnline();
 

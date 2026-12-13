@@ -67,7 +67,7 @@ public final class WorldBackupPlugin extends JavaPlugin {
                 return null;
             });
             for (String line : backups.bootNotices()) game.tellOps(line);
-            ticker = HytaleServer.SCHEDULED_EXECUTOR.scheduleAtFixedRate(backups::tick, 1, 1, TimeUnit.MINUTES);
+            ticker = HytaleServer.get().getTaskScheduler().scheduleAtFixedRate(backups::tick, 1, 1, TimeUnit.MINUTES);
         });
         getEventRegistry().registerGlobal(PlayerConnectEvent.class, e -> {
             backups.playersChanged(game.playersOnline());
@@ -76,7 +76,7 @@ public final class WorldBackupPlugin extends JavaPlugin {
         });
         // the leaving player may still be counted while the event runs: count again a moment later
         getEventRegistry().registerGlobal(PlayerDisconnectEvent.class, e ->
-            HytaleServer.SCHEDULED_EXECUTOR.schedule(() -> backups.playersChanged(game.playersOnline()), 2, TimeUnit.SECONDS));
+            HytaleServer.get().getTaskScheduler().schedule(() -> backups.playersChanged(game.playersOnline()), 2, TimeUnit.SECONDS));
     }
 
     @Override

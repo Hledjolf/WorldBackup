@@ -55,7 +55,23 @@ public final class Budget {
         public long builtinBackupBytes = -1; // -1: none found
     }
 
+    /** One world's line in the report, for a table. */
+    public static final class Row {
+        public final String name;
+        public final long sizeBytes;
+        /** How far back its settings reach, and how far back what fits reaches. Both 0 when scheduled snapshots are off. */
+        public final long askedMinutes, gotMinutes;
+
+        Row(String name, long sizeBytes, long askedMinutes, long gotMinutes) {
+            this.name = name;
+            this.sizeBytes = sizeBytes;
+            this.askedMinutes = askedMinutes;
+            this.gotMinutes = gotMinutes;
+        }
+    }
+
     public static final class Report {
+        public final List<Row> rows = new ArrayList<>();
         public long projectedBytes;
         /** How far back the settings reach, for the world that reaches furthest. */
         public long historyMinutes;
@@ -74,6 +90,8 @@ public final class Budget {
     }
 
     static final long MB = 1024L * 1024;
+    /** Messages name this many worlds at most; with more, they summarise, and {@link Report#rows} has each one. */
+    static final int MAX_NAMED = 3;
     static final double GUESS_CHURN = 0.05;
     static final long MAX_GUESS_MBPS = 100;
     static final long HEAVY_BYTES_PER_MINUTE = 50 * MB;
@@ -142,6 +160,7 @@ public final class Budget {
                 r.historyMinutes = asked;
                 r.effectiveHistoryMinutes = got;
             }
+            r.rows.add(new Row(w.name, w.sizeBytes, in.scheduled ? asked : 0, in.scheduled ? got : 0));
             perWorld.add("'" + w.name + "': " + (in.scheduled ? "about " + duration(asked) + " of history" : "scheduled snapshots off"));
             if (got < asked) shortfalls.add("about " + duration(asked) + " of history for '" + w.name + "' and will get about " + duration(got));
         }
@@ -149,8 +168,11 @@ public final class Budget {
             r.historyMinutes = r.effectiveHistoryMinutes = history(in.policy, in.scheduleMinutes, scheduledCount(in, in.policy));
         }
         if (!shortfalls.isEmpty()) {
+            String what = shortfalls.size() <= MAX_NAMED ? String.join("; ", shortfalls)
+                : "up to about " + duration(r.historyMinutes) + " of history and will get about " + duration(r.effectiveHistoryMinutes)
+                    + " (" + shortfalls.size() + " worlds affected)";
             r.problems.add(new Problem(Level.WARNING, "These settings need about " + size(r.projectedBytes) + "; MaxTotalMB is "
-                + size(in.capBytes) + ". You asked for " + String.join("; ", shortfalls) + "."));
+                + size(in.capBytes) + ". You asked for " + what + "."));
         }
         if (in.freeBytes != Long.MAX_VALUE && in.capBytes > in.storeBytes + in.freeBytes) {
             r.problems.add(new Problem(Level.WARNING, "MaxTotalMB is " + size(in.capBytes) + ", but the backup drive has "
@@ -171,7 +193,11 @@ public final class Budget {
         info.append("Store: ").append(size(in.storeBytes)).append(" of ").append(size(in.capBytes)).append(", ")
             .append(in.worlds.size()).append(in.worlds.size() == 1 ? " world" : " worlds")
             .append("; these settings need about ").append(size(r.projectedBytes)).append(".");
-        if (!perWorld.isEmpty()) info.append(" ").append(String.join(", ", perWorld)).append(".");
+        if (perWorld.size() > MAX_NAMED) {
+            info.append(in.scheduled ? " Up to about " + duration(r.historyMinutes) + " of history per world." : " Scheduled snapshots off.");
+        } else if (!perWorld.isEmpty()) {
+            info.append(" ").append(String.join(", ", perWorld)).append(".");
+        }
         RetentionPolicy p = in.policy;
         info.append(" Update and mod-change snapshots: ").append(p.keepMilestones == 0 ? "all kept" : p.keepMilestones + " kept per world")
             .append(" (").append(milestoneCount).append(" so far, ").append(size(totalMilestones)).append(").");

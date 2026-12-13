@@ -19,6 +19,10 @@ tasks.named<Jar>("jar") {
     from(rootProject.file("LICENSE"))
     // playtest plans are for PlaytestGamified sessions; the published jar leaves them out
     if (rootProject.hasProperty("releaseBuild")) exclude("playtest/**")
+    // build.json says which dev build this is; a release jar has none
+    else from(rootProject.tasks.named("buildRecord"))
+    // every commit renames the dev jar, and a server must never load two copies of one plugin
+    doFirst { destinationDirectory.get().asFile.listFiles { f -> f.name.startsWith("WorldBackup-") && "dev" in f.name }?.forEach { it.delete() } }
     // the same jar is the command line: java -jar WorldBackup-<ver>.jar <command>
     manifest { attributes("Main-Class" to "worldbackup.cli.Main") }
 }

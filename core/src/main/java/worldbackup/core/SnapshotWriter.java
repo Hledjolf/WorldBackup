@@ -33,6 +33,8 @@ public final class SnapshotWriter {
     public static final class Request {
         public Path root;
         public Selection selection = Selection.everything();
+        /** Folders the running game keeps open, read from consistent copies instead. The caller closes it. */
+        public LiveFiles live = LiveFiles.NONE;
         public String world;
         public Trigger trigger;
         public String label;
@@ -92,8 +94,8 @@ public final class SnapshotWriter {
         res.manifest = m;
         long added = 0;
         Throttle throttle = new Throttle(r.maxBytesPerSecond);
-        for (String rel : listSelected(r.root, r.selection, storeInside(r.root))) {
-            Path file = r.root.resolve(rel);
+        for (String rel : listSelected(r.root, r.selection, storeInside(r.root), r.live)) {
+            Path file = r.live.resolve(r.root, rel);
             Manifest.FileEntry reuse = prev == null ? null : prev.file(rel);
             Stat before = Stat.of(file);
             if (before == null) continue; // deleted since listing
@@ -139,14 +141,19 @@ public final class SnapshotWriter {
      * {@code prev}: what {@code SkipUnchanged} asks. No file is read.
      */
     public static boolean changedSince(Path root, Selection sel, Manifest prev) throws IOException {
+        return changedSince(root, sel, prev, LiveFiles.NONE);
+    }
+
+    /** The same, with the folders the running game keeps open read from {@code live}. */
+    public static boolean changedSince(Path root, Selection sel, Manifest prev, LiveFiles live) throws IOException {
         if (prev == null) return true;
-        List<String> now = listSelected(root, sel, null);
+        List<String> now = listSelected(root, sel, null, live);
         int counted = 0;
         for (String rel : now) {
             if (sel.isVolatile(rel)) continue;
             counted++;
             Manifest.FileEntry e = prev.file(rel);
-            Stat st = Stat.of(root.resolve(rel));
+            Stat st = Stat.of(live.resolve(root, rel));
             if (e == null || st == null || e.size != st.size || e.mtimeMillis != st.mtime) return true;
         }
         int before = 0;
@@ -188,13 +195,28 @@ public final class SnapshotWriter {
      * manifest may hold (a colon or backslash, possible on Linux) is skipped.
      */
     static List<String> listSelected(Path root, Selection sel, String skipPrefix) throws IOException {
+        return listSelected(root, sel, skipPrefix, LiveFiles.NONE);
+    }
+
+    /** The same, with each folder in {@code live} listed from its copy. */
+    static List<String> listSelected(Path root, Selection sel, String skipPrefix, LiveFiles live) throws IOException {
         List<String> out = new ArrayList<>();
-        if (!Files.isDirectory(root)) return out;
+        walk(root, "", sel, skipPrefix, live, out);
+        for (java.util.Map.Entry<String, Path> e : live.folders().entrySet()) {
+            walk(e.getValue(), e.getKey() + "/", sel, skipPrefix, LiveFiles.NONE, out);
+        }
+        out.sort(null);
+        return out;
+    }
+
+    private static void walk(Path root, String prefix, Selection sel, String skipPrefix, LiveFiles live, List<String> out) throws IOException {
+        if (!Files.isDirectory(root)) return;
         Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<Path>() {
             @Override
             public java.nio.file.FileVisitResult visitFile(Path p, java.nio.file.attribute.BasicFileAttributes a) {
                 if (!a.isRegularFile()) return java.nio.file.FileVisitResult.CONTINUE;
-                String rel = root.relativize(p).toString().replace('\\', '/');
+                String rel = prefix + root.relativize(p).toString().replace('\\', '/');
+                if (live.covers(rel)) return java.nio.file.FileVisitResult.CONTINUE;
                 if (skipPrefix != null && rel.startsWith(skipPrefix)) return java.nio.file.FileVisitResult.CONTINUE;
                 if (Manifest.safePath(rel) && sel.selects(rel)) out.add(rel);
                 return java.nio.file.FileVisitResult.CONTINUE;
@@ -205,8 +227,6 @@ public final class SnapshotWriter {
                 return java.nio.file.FileVisitResult.CONTINUE;
             }
         });
-        out.sort(null);
-        return out;
     }
 
     private static final class Copied {
